@@ -1,0 +1,866 @@
+openapi: 3.0.3
+info:
+  title: DevFlow API
+  version: "1.0"
+  description: >
+    AI-powered multi-tenant project/issue management API. This document
+    reflects the actual implemented backend (Phase 2), not the original
+    plan — see docs/12-decisions-and-risks.md for where it diverges from
+    docs/05-api-specification.md and why.
+servers:
+  - url: /api/v1
+security:
+  - sanctumCookie: []
+
+tags:
+  - name: Auth
+  - name: Organizations
+  - name: Reference Data
+  - name: Projects
+  - name: Issues
+  - name: Sprints
+  - name: Collaboration
+  - name: Notifications
+  - name: Analytics
+  - name: AI Assistant
+
+components:
+  securitySchemes:
+    sanctumCookie:
+      type: apiKey
+      in: cookie
+      name: laravel_session
+      description: Laravel Sanctum SPA cookie-session auth. Requires a prior XSRF-protected request cycle; no bearer tokens.
+
+  parameters:
+    OrganizationIdHeader:
+      name: X-Organization-Id
+      in: header
+      description: Active tenant context. Required on every tenant-scoped endpoint not already carrying {organization} in its path. Missing/invalid/non-member -> 409 organization_context_required.
+      schema:
+        type: integer
+    PerPage:
+      name: per_page
+      in: query
+      schema:
+        type: integer
+        maximum: 100
+        default: 25
+
+  responses:
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unauthenticated:
+      description: Not authenticated
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Forbidden:
+      description: Authenticated but not authorized, or resource hidden for tenant-isolation reasons
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Not found (also returned instead of 403 when resource existence itself would leak cross-tenant info)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    TenantContextRequired:
+      description: Missing/invalid X-Organization-Id, or caller is not a member of that organization
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      properties:
+        message: { type: string }
+        errors: { type: object, additionalProperties: { type: array, items: { type: string } } }
+        code: { type: string, example: validation_error }
+
+    PaginationMeta:
+      type: object
+      properties:
+        current_page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+        last_page: { type: integer }
+
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string }
+        avatar_url: { type: string, nullable: true }
+
+    Organization:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        slug: { type: string }
+        owner_id: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    OrganizationMember:
+      type: object
+      properties:
+        id: { type: integer }
+        organization_id: { type: integer }
+        user_id: { type: integer }
+        role: { type: string, enum: [owner, admin, project_manager, developer, viewer] }
+
+    OrganizationInvitation:
+      type: object
+      properties:
+        id: { type: integer }
+        organization_id: { type: integer }
+        email: { type: string }
+        role: { type: string, enum: [admin, project_manager, developer, viewer] }
+        expires_at: { type: string, format: date-time }
+        accepted_at: { type: string, format: date-time, nullable: true }
+
+    Project:
+      type: object
+      properties:
+        id: { type: integer }
+        organization_id: { type: integer }
+        name: { type: string }
+        key: { type: string }
+        description: { type: string, nullable: true }
+        is_restricted: { type: boolean }
+        created_by: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    IssueStatus:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        category: { type: string, enum: [backlog, todo, in_progress, done, cancelled] }
+        position: { type: integer }
+
+    IssuePriority:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        level: { type: integer }
+
+    Label:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        color: { type: string, example: "#FF0000" }
+
+    Issue:
+      type: object
+      properties:
+        id: { type: integer }
+        project_id: { type: integer }
+        parent_issue_id: { type: integer, nullable: true }
+        number: { type: integer }
+        code: { type: string, example: "ENG-123" }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        type: { type: string, enum: [task, bug, story, epic] }
+        status: { $ref: '#/components/schemas/IssueStatus' }
+        priority: { $ref: '#/components/schemas/IssuePriority' }
+        assignee_id: { type: integer, nullable: true }
+        reporter_id: { type: integer, nullable: true }
+        due_date: { type: string, format: date, nullable: true }
+        estimate_points: { type: integer, nullable: true }
+        labels: { type: array, items: { $ref: '#/components/schemas/Label' } }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    IssueDependency:
+      type: object
+      properties:
+        id: { type: integer }
+        issue_id: { type: integer }
+        depends_on_issue_id: { type: integer }
+        type: { type: string, enum: [blocks, relates_to] }
+        created_at: { type: string, format: date-time }
+
+    ActivityLogEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        subject_type: { type: string, example: issue }
+        subject_id: { type: integer }
+        action: { type: string, example: updated }
+        actor_id: { type: integer, nullable: true }
+        changes: { type: object, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    Sprint:
+      type: object
+      properties:
+        id: { type: integer }
+        project_id: { type: integer }
+        name: { type: string }
+        goal: { type: string, nullable: true }
+        status: { type: string, enum: [planned, active, completed] }
+        starts_on: { type: string, format: date }
+        ends_on: { type: string, format: date }
+
+    SprintIssue:
+      type: object
+      properties:
+        id: { type: integer }
+        issue_id: { type: integer }
+        added_at: { type: string, format: date-time }
+        removed_at: { type: string, format: date-time, nullable: true }
+
+    Comment:
+      type: object
+      properties:
+        id: { type: integer }
+        commentable_type: { type: string, example: issue }
+        commentable_id: { type: integer }
+        parent_comment_id: { type: integer, nullable: true }
+        author_id: { type: integer, nullable: true }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Notification:
+      type: object
+      properties:
+        id: { type: integer }
+        type: { type: string, example: issue.assigned }
+        data: { type: object }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    AiRequestLog:
+      type: object
+      properties:
+        id: { type: integer }
+        feature: { type: string }
+        provider: { type: string }
+        status: { type: string, enum: [pending, succeeded, failed, invalid_response] }
+        output: { type: object, nullable: true }
+        error: { type: string, nullable: true }
+        latency_ms: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+
+paths:
+  /register:
+    post:
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, password_confirmation]
+              properties:
+                name: { type: string }
+                email: { type: string }
+                password: { type: string }
+                password_confirmation: { type: string }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/User' } } } } } }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /login:
+    post:
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        '200': { description: OK }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /logout:
+    post:
+      tags: [Auth]
+      responses:
+        '200': { description: OK }
+
+  /me:
+    get:
+      tags: [Auth]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/User' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /password/forgot:
+    post:
+      tags: [Auth]
+      security: []
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { email: { type: string } } } } }
+      responses: { '200': { description: OK } }
+
+  /password/reset:
+    post:
+      tags: [Auth]
+      security: []
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { token: { type: string }, email: { type: string }, password: { type: string }, password_confirmation: { type: string } } } } }
+      responses:
+        '200': { description: OK }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /email/verify/{id}/{hash}:
+    post:
+      tags: [Auth]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: hash, in: path, required: true, schema: { type: string } }
+      responses: { '200': { description: OK } }
+
+  /email/resend:
+    post:
+      tags: [Auth]
+      responses: { '200': { description: OK } }
+
+  /organizations:
+    get:
+      tags: [Organizations]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Organization' } } } } }
+    post:
+      tags: [Organizations]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string } } } } }
+      responses:
+        '201': { description: Created — caller becomes Owner }
+        '403': { description: Unverified email cannot create an organization }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /organizations/{organization}:
+    get:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Organization' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    patch:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { name: { type: string } } } } }
+      responses:
+        '200': { description: OK — Owner/Admin only }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /organizations/{organization}/members:
+    get:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/PerPage' }]
+      responses: { '200': { description: OK } }
+
+  /organizations/{organization}/members/{member}:
+    patch:
+      tags: [Organizations]
+      parameters:
+        - { name: organization, in: path, required: true, schema: { type: integer } }
+        - { name: member, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [role], properties: { role: { type: string, enum: [admin, project_manager, developer, viewer] } } } } }
+      responses:
+        '200': { description: OK }
+        '404': { description: member does not belong to this organization }
+    delete:
+      tags: [Organizations]
+      parameters:
+        - { name: organization, in: path, required: true, schema: { type: integer } }
+        - { name: member, in: path, required: true, schema: { type: integer } }
+      responses: { '200': { description: OK } }
+
+  /organizations/{organization}/invitations:
+    get:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK } }
+    post:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [email, role], properties: { email: { type: string }, role: { type: string, enum: [admin, project_manager, developer, viewer] } } } } }
+      responses: { '201': { description: Created } }
+
+  /organizations/{organization}/invitations/{invitation}:
+    delete:
+      tags: [Organizations]
+      parameters:
+        - { name: organization, in: path, required: true, schema: { type: integer } }
+        - { name: invitation, in: path, required: true, schema: { type: integer } }
+      responses: { '200': { description: OK } }
+
+  /invitations/{token}/accept:
+    post:
+      tags: [Organizations]
+      parameters: [{ name: token, in: path, required: true, schema: { type: string } }]
+      responses:
+        '201': { description: Invitation accepted, membership created }
+        '404': { description: Token invalid/expired }
+
+  /organizations/{organization}/settings:
+    get:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK } }
+    patch:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: OK } }
+
+  /organizations/{organization}/activity:
+    get:
+      tags: [Organizations]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/PerPage' }]
+      responses:
+        '200': { description: "Added 2026-11-29 (Phase 3 integration gap): org-wide activity feed, member-only, tenant-isolated" }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /organizations/{organization}/statuses:
+    get:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/IssueStatus' } } } } } }
+    post:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [name, category], properties: { name: { type: string }, category: { type: string, enum: [backlog, todo, in_progress, done, cancelled] }, position: { type: integer } } } } }
+      responses:
+        '201': { description: Created — Admin+ only }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /organizations/{organization}/statuses/{status}:
+    patch:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { name: status, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: OK } }
+    delete:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { name: status, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK } }
+
+  /organizations/{organization}/priorities:
+    get:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/IssuePriority' } } } } } }
+    post:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [name, level], properties: { name: { type: string }, level: { type: integer } } } } }
+      responses: { '201': { description: Created — Admin+ only } }
+
+  /organizations/{organization}/priorities/{priority}:
+    patch:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { name: priority, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: OK } }
+    delete:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { name: priority, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK } }
+
+  /organizations/{organization}/labels:
+    get:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Label' } } } } } }
+    post:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [name, color], properties: { name: { type: string }, color: { type: string } } } } }
+      responses: { '201': { description: Created — Admin+ only } }
+
+  /organizations/{organization}/labels/{label}:
+    patch:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { name: label, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: OK } }
+    delete:
+      tags: [Reference Data]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }, { name: label, in: path, required: true, schema: { type: integer } }]
+      responses: { '200': { description: OK } }
+
+  /projects:
+    get:
+      tags: [Projects]
+      parameters: [{ $ref: '#/components/parameters/OrganizationIdHeader' }, { $ref: '#/components/parameters/PerPage' }]
+      responses:
+        '200': { description: OK — hides restricted projects the caller isn't a member of }
+        '409': { $ref: '#/components/responses/TenantContextRequired' }
+    post:
+      tags: [Projects]
+      parameters: [{ $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [name, key], properties: { name: { type: string }, key: { type: string, maxLength: 10 }, description: { type: string }, is_restricted: { type: boolean } } } } }
+      responses:
+        '201': { description: Created — Project Manager+ only; creator auto-added as member }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/TenantContextRequired' }
+        '422': { description: duplicate key within organization, or validation error }
+
+  /projects/{project}:
+    get:
+      tags: [Projects]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Project' } } } } } }
+        '403': { description: Cross-tenant or restricted-project visibility denial }
+    patch:
+      tags: [Projects]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: OK } }
+    delete:
+      tags: [Projects]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses: { '200': { description: Soft-deleted } }
+
+  /projects/{project}/members:
+    get:
+      tags: [Projects]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses: { '200': { description: OK } }
+    post:
+      tags: [Projects]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [user_id], properties: { user_id: { type: integer } } } } } }
+      responses: { '201': { description: Created } }
+
+  /projects/{project}/members/{user}:
+    delete:
+      tags: [Projects]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: user, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses: { '200': { description: OK } }
+
+  /projects/{project}/issues:
+    get:
+      tags: [Issues]
+      parameters:
+        - { name: project, in: path, required: true, schema: { type: integer } }
+        - { $ref: '#/components/parameters/OrganizationIdHeader' }
+        - { $ref: '#/components/parameters/PerPage' }
+        - { name: 'filter[status_id]', in: query, schema: { type: integer } }
+        - { name: 'filter[priority_id]', in: query, schema: { type: integer } }
+        - { name: 'filter[assignee_id]', in: query, schema: { type: integer } }
+        - { name: 'filter[type]', in: query, schema: { type: string } }
+        - { name: 'filter[label_id]', in: query, schema: { type: integer } }
+        - { name: sort, in: query, description: "comma-separated; leading '-' = desc. Allow-listed: due_date, created_at, number, estimate_points", schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/Issue' } }, meta: { $ref: '#/components/schemas/PaginationMeta' } } } } } }
+    post:
+      tags: [Issues]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, type, status_id]
+              properties:
+                title: { type: string }
+                description: { type: string }
+                type: { type: string, enum: [task, bug, story, epic] }
+                status_id: { type: integer }
+                priority_id: { type: integer }
+                assignee_id: { type: integer }
+                parent_issue_id: { type: integer }
+                due_date: { type: string, format: date }
+                estimate_points: { type: integer }
+                label_ids: { type: array, items: { type: integer } }
+      responses:
+        '201': { description: Created — Developer+ only; number auto-assigned per project }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /projects/{project}/issues/{issue}:
+    get:
+      tags: [Issues]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Issue' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: issue does not belong to this project }
+    patch:
+      tags: [Issues]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: OK — changed tracked fields are recorded in the activity log } }
+    delete:
+      tags: [Issues]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses: { '200': { description: Soft-deleted — Project Manager+ only } }
+
+  /projects/{project}/issues/{issue}/dependencies:
+    get:
+      tags: [Issues]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200':
+          description: "Added 2026-11-29 (Phase 3 integration gap): the issue's dependencies in both directions"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      outgoing: { type: array, items: { type: object, properties: { id: { type: integer }, type: { type: string, enum: [blocks, relates_to] }, issue: { type: object, properties: { id: { type: integer }, code: { type: string }, title: { type: string } } } } } }
+                      incoming: { type: array, items: { type: object, properties: { id: { type: integer }, type: { type: string, enum: [blocks, relates_to] }, issue: { type: object, properties: { id: { type: integer }, code: { type: string }, title: { type: string } } } } } }
+    post:
+      tags: [Issues]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [depends_on_issue_id, type], properties: { depends_on_issue_id: { type: integer }, type: { type: string, enum: [blocks, relates_to] } } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/IssueDependency' } } } } } }
+        '422': { description: self-reference, circular blocking chain, or cross-project reference }
+
+  /projects/{project}/issues/{issue}/dependencies/{dependency}:
+    delete:
+      tags: [Issues]
+      parameters:
+        - { name: project, in: path, required: true, schema: { type: integer } }
+        - { name: issue, in: path, required: true, schema: { type: integer } }
+        - { name: dependency, in: path, required: true, schema: { type: integer } }
+        - { $ref: '#/components/parameters/OrganizationIdHeader' }
+      responses: { '200': { description: OK } }
+
+  /projects/{project}/issues/{issue}/activity:
+    get:
+      tags: [Issues]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }, { $ref: '#/components/parameters/PerPage' }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { type: array, items: { $ref: '#/components/schemas/ActivityLogEntry' } } } } } } } }
+
+  /projects/{project}/sprints:
+    get:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses: { '200': { description: OK } }
+    post:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody:
+        content: { application/json: { schema: { type: object, required: [name, starts_on, ends_on], properties: { name: { type: string }, goal: { type: string }, starts_on: { type: string, format: date }, ends_on: { type: string, format: date } } } } }
+      responses:
+        '201': { description: Created in "planned" state — Project Manager+ only }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /projects/{project}/sprints/{sprint}:
+    get:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: sprint, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/Sprint' } } } } } } }
+    patch:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: sprint, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses: { '200': { description: OK } }
+
+  /projects/{project}/sprints/{sprint}/start:
+    post:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: sprint, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: planned -> active }
+        '422': { description: not planned, or another sprint in this project is already active }
+
+  /projects/{project}/sprints/{sprint}/close:
+    post:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: sprint, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: active -> completed; writes an immutable sprint_snapshot }
+        '422': { description: sprint was not active }
+
+  /projects/{project}/sprints/{sprint}/issues:
+    post:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: sprint, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [issue_id], properties: { issue_id: { type: integer } } } } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/SprintIssue' } } } } } }
+        '422': { description: issue belongs to a different project }
+
+  /projects/{project}/sprints/{sprint}/issues/{issue}:
+    delete:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: sprint, in: path, required: true, schema: { type: integer } }, { name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses: { '200': { description: "Sets removed_at — history is preserved, never deleted" } }
+
+  /projects/{project}/sprints/{sprint}/burndown:
+    get:
+      tags: [Sprints]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { name: sprint, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: "Live computation while active/planned; the immutable snapshot once completed (source: live|snapshot)" }
+
+  /issues/{issue}/comments:
+    get:
+      tags: [Collaboration]
+      parameters: [{ name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }, { $ref: '#/components/parameters/PerPage' }]
+      responses: { '200': { description: OK } }
+    post:
+      tags: [Collaboration]
+      parameters: [{ name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, maxLength: 10000 }
+                parent_comment_id: { type: integer, description: "Must reference a root (non-reply) comment on the same issue — one level of nesting only" }
+                mentioned_user_ids: { type: array, items: { type: integer } }
+      responses:
+        '201': { description: "Created. Each mentioned_user_id gets a queued comment.mentioned notification; the issue's assignee (if not the author/not already mentioned) gets comment.added" }
+        '403': { description: caller cannot view the issue (e.g. restricted project) }
+        '422': { description: "reply nesting > 1 level, or an invalid mentioned_user_id" }
+
+  /comments/{comment}:
+    patch:
+      tags: [Collaboration]
+      parameters: [{ name: comment, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [body], properties: { body: { type: string } } } } } }
+      responses:
+        '200': { description: OK — author only }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [Collaboration]
+      parameters: [{ name: comment, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: Soft-deleted — author or an org Admin+ }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      parameters: [{ $ref: '#/components/parameters/PerPage' }]
+      responses:
+        '200': { description: "Current user's own notifications only, newest first" }
+
+  /notifications/{notification}/read:
+    post:
+      tags: [Notifications]
+      parameters: [{ name: notification, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: OK }
+        '403': { description: notification belongs to another user }
+
+  /notifications/read-all:
+    post:
+      tags: [Notifications]
+      responses: { '200': { description: "Marks only the current user's unread notifications as read" } }
+
+  /projects/{project}/analytics/overview:
+    get:
+      tags: [Analytics]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200':
+          description: "Status breakdown, per-assignee workload, overdue count. Cached (5 min TTL) with explicit invalidation on issue create/update/delete."
+
+  /projects/{project}/analytics/velocity:
+    get:
+      tags: [Analytics]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: "Per completed sprint: completed_points vs total_points, computed from each sprint's immutable snapshot" }
+
+  /organizations/{organization}/analytics/overview:
+    get:
+      tags: [Analytics]
+      parameters: [{ name: organization, in: path, required: true, schema: { type: integer } }]
+      responses:
+        '200': { description: "Cross-project org dashboard: per-project member/issue counts, org-wide status breakdown" }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /ai/issues/{issue}/generate-description:
+    post:
+      tags: [AI Assistant]
+      parameters: [{ name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: "Suggestion only — not persisted until a normal PATCH applies it", content: { application/json: { schema: { type: object, properties: { data: { type: object, properties: { description: { type: string } } } } } } } }
+        '503': { description: "AI unavailable (no provider configured, timeout, or circuit breaker open) — code: ai_unavailable" }
+        '422': { description: "Provider responded but output failed schema validation — code: ai_invalid_response" }
+        '429': { description: "throttle:ai — 10 req/min/user" }
+
+  /ai/issues/{issue}/suggest-priority:
+    post:
+      tags: [AI Assistant]
+      parameters: [{ name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: "Suggested priority name, constrained to the organization's actual configured priorities" }
+        '503': { description: AI unavailable }
+
+  /ai/issues/{issue}/breakdown-subtasks:
+    post:
+      tags: [AI Assistant]
+      parameters: [{ name: issue, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: "Suggested subtask list — a human must still create them via the normal Issues endpoints" }
+        '503': { description: AI unavailable }
+
+  /ai/projects/{project}/summary:
+    post:
+      tags: [AI Assistant]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: "Progress summary from real issue-by-status counts" }
+        '503': { description: AI unavailable }
+
+  /ai/projects/{project}/risks:
+    post:
+      tags: [AI Assistant]
+      parameters: [{ name: project, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: "Risk flags over the project's actual overdue/non-terminal issues" }
+        '503': { description: AI unavailable }
+
+  /ai/requests:
+    get:
+      tags: [AI Assistant]
+      parameters: [{ $ref: '#/components/parameters/OrganizationIdHeader' }, { $ref: '#/components/parameters/PerPage' }]
+      responses:
+        '200': { description: "ai_requests audit log for the active organization — Admin+ only" }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /ai/requests/{aiRequest}:
+    get:
+      tags: [AI Assistant]
+      parameters: [{ name: aiRequest, in: path, required: true, schema: { type: integer } }, { $ref: '#/components/parameters/OrganizationIdHeader' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { data: { $ref: '#/components/schemas/AiRequestLog' } } } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: belongs to another organization (tenant-scoped) }
