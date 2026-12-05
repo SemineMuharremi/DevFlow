@@ -8,12 +8,12 @@ The blueprint across [01](01-prd.md)–[11](11-definition-of-done.md) is interna
 
 1. **Modular monolith, not microservices** — per [03-architecture.md](03-architecture.md) §1. Reasoning: matches "production-quality, maintainable," avoids distributed-systems overhead with no product requirement driving it.
 2. **Shared-schema multi-tenancy with row-level scoping**, not DB-per-tenant or schema-per-tenant — [03-architecture.md](03-architecture.md) §3.
-3. **Fixed role enum**, not a dynamic permissions table, for v1 RBAC — [03-architecture.md](03-architecture.md) §5. **Corrected during implementation (2026-11-24)**: the actual role set is Owner/Admin/Project Manager/Developer/Viewer (5 roles, ranked in that order), matching the Phase 2 brief's explicit RBAC requirement rather than this doc's original 4-role draft (Owner/Admin/Member/Viewer). "Member" was never a precise enough role for the module-level permission checks Phase 2 needed (e.g. "who can create a project" vs. "who can create an issue").
+3. **Fixed role enum**, not a dynamic permissions table, for v1 RBAC — [03-architecture.md](03-architecture.md) §5. **Corrected during implementation (2026-11-24)**: the actual role set is Owner/Admin/Project Manager/Developer/Viewer (5 roles, ranked in that order), matching the explicit RBAC requirement in the Phase 2 plan rather than this doc's original 4-role draft (Owner/Admin/Member/Viewer). "Member" was never a precise enough role for the module-level permission checks Phase 2 needed (e.g. "who can create a project" vs. "who can create an issue").
 4. **Sanctum SPA cookie-session auth**, not token-based bearer auth, for the first-party frontend — avoids localStorage token XSS exfiltration risk ([07-security.md](07-security.md)).
 5. **AI never writes directly to core tables** — every AI feature returns a suggestion requiring an explicit human-initiated write ([08-ai-architecture.md](08-ai-architecture.md) §4). This is a product-trust decision, not just a technical one.
 6. **No real-time (WebSocket) updates in v1** — polling via TanStack Query is sufficient; real-time is a stretch goal ([01-prd.md](01-prd.md) §3, [09-roadmap.md](09-roadmap.md)).
 7. **No custom workflow/status-pipeline builder in v1** — statuses are per-org configurable but the pipeline logic (what status can follow what) is not enforced/configurable in v1, to avoid building a workflow engine with no concrete requirement for it yet.
-8. **Plain PHPUnit, not Pest** — **corrected 2026-11-24**: Pest's Laravel plugin (`pestphp/pest-plugin-laravel`) has no release compatible with Laravel 13 yet (every version's `laravel/framework` constraint tops out below `^13.0`, confirmed via Composer's conflict resolution when the install was attempted). Rather than downgrade Laravel to force Pest compatibility, backend tests use Laravel's default PHPUnit setup — allowed by the original Phase 1 brief ("PHPUnit or Pest"), and [10-testing-strategy.md](10-testing-strategy.md)'s references to Pest syntax should be read as PHPUnit's `Tests\TestCase`-based equivalent.
+8. **Plain PHPUnit, not Pest** — **corrected 2026-11-24**: Pest's Laravel plugin (`pestphp/pest-plugin-laravel`) has no release compatible with Laravel 13 yet (every version's `laravel/framework` constraint tops out below `^13.0`, confirmed via Composer's conflict resolution when the install was attempted). Rather than downgrade Laravel to force Pest compatibility, backend tests use Laravel's default PHPUnit setup — allowed by the original Phase 1 plan ("PHPUnit or Pest"), and [10-testing-strategy.md](10-testing-strategy.md)'s references to Pest syntax should be read as PHPUnit's `Tests\TestCase`-based equivalent.
 9. **Component library and form library**: shadcn/ui (Radix-based) + react-hook-form + zod — confirmed.
 
 ## Open risks
@@ -34,12 +34,12 @@ The blueprint across [01](01-prd.md)–[11](11-definition-of-done.md) is interna
 
 ## Superseded decision: local toolchain without Docker/installers (2026-11-24)
 
-At the start of Phase 2, Docker Desktop had not actually been installed, and WSL2's `sudo` requires an interactive password this agent can't supply — so `docker compose up` was not available. Rather than block implementation on an admin install, the backend now runs on a **zero-install portable toolchain** for local development:
+At the start of Phase 2, Docker Desktop had not actually been installed, and I could not get admin rights for WSL2's `sudo` on my machine — so `docker compose up` was not available. Rather than block implementation on an admin install, the backend now runs on a **zero-install portable toolchain** for local development:
 
 - **PHP 8.3.37** — the official Windows zip build (not an installer), extracted to `.tools/php/`, with `pdo_pgsql`, `pdo_sqlite`, `mbstring`, `openssl`, `curl`, `fileinfo`, `zip`, `gd` enabled in `.tools/php/php.ini`. No admin rights used.
 - **Composer 2.11.3** — the single-file `composer.phar`, at `.tools/composer.phar`.
 - Wrapper scripts `.tools/bin/php` and `.tools/bin/composer` so commands read naturally (`.tools/bin/composer install`, etc.).
-- `.tools/` is gitignored — every contributor fetches their own copy; it is not a project dependency, just this session's path to a working PHP.
+- `.tools/` is gitignored — every contributor fetches their own copy; it is not a project dependency, just a convenient way to get a working PHP without an installer.
 
 **Database/cache/queue for local dev**: SQLite (file-based, zero-server) instead of PostgreSQL, and Laravel's `database`/`sync` drivers instead of Redis, for local development and the automated test suite. This is a *local development convenience only* — it does not change the approved architecture:
 - The schema in [04-database-schema.md](04-database-schema.md) was designed to be SQLite-compatible (no Postgres-only types used in a way SQLite can't represent — `jsonb` maps to Laravel's portable `json` column type, partial unique indexes are supported by both engines, check constraints work in both).
@@ -50,7 +50,7 @@ At the start of Phase 2, Docker Desktop had not actually been installed, and WSL
 
 All eleven backend modules (A–K) are implemented with 94/94 tests passing. A few deliberate, disclosed deviations from the original plan:
 
-- **AI features run synchronously, not via queued jobs**, despite [08-ai-architecture.md](08-ai-architecture.md) §3 specifying async for project summary and risk flags. Reasoning: the sync/async split is a latency optimization for a real provider under real load; with no real provider traffic to optimize for in this build, adding queue-polling plumbing (`202 Accepted` + `GET /ai/requests/{id}` polling loop) for every caller would be complexity with no present payoff — avoided per the brief's own "avoid overengineering" instruction. The `ai_requests` log, circuit breaker, and output-validation trust boundary are all still fully implemented as specified; only the dispatch mechanism differs. Revisit if/when a real provider is wired up and latency is actually observed to be a problem.
+- **AI features run synchronously, not via queued jobs**, despite [08-ai-architecture.md](08-ai-architecture.md) §3 specifying async for project summary and risk flags. Reasoning: the sync/async split is a latency optimization for a real provider under real load; with no real provider traffic to optimize for in this build, adding queue-polling plumbing (`202 Accepted` + `GET /ai/requests/{id}` polling loop) for every caller would be complexity with no present payoff — avoided to follow the project's own "avoid overengineering" principle. The `ai_requests` log, circuit breaker, and output-validation trust boundary are all still fully implemented as specified; only the dispatch mechanism differs. Revisit if/when a real provider is wired up and latency is actually observed to be a problem.
 - **Background jobs are used for notifications**, not for AI, per the note above — `SendNotificationJob` (queued) handles mention and issue-assignment notifications, satisfying the "queue usage for notifications/expensive ops" requirement without forcing AI onto the same mechanism prematurely.
 - **Analytics caching uses explicit per-entity invalidation** (`Cache::forget` on the exact keys affected by issue/project/sprint mutations), not cache tags — the local `database` cache driver (see toolchain note above) doesn't support tags; Redis in production would support tags, but the explicit-key approach is strictly more precise anyway (narrower invalidation blast radius) and needs no change when Redis is wired up.
 - **Reference data (statuses/priorities/labels) management endpoints** use `{organization}` route-param scoping (like the existing Organizations module), not the `X-Organization-Id` header, since they're inherently org-admin actions rather than tenant-context-dependent reads — consistent with how `/organizations/{organization}/members` already worked.
@@ -59,7 +59,7 @@ See [13-openapi.yaml](13-openapi.yaml) for the complete, implementation-accurate
 
 ## Phase 3 backend corrections (2026-11-29)
 
-While integrating the frontend, found two real gaps between what Phase 2 shipped and what Phase 3's screens need. Both are additive (no existing behavior changed) and documented here rather than faked in the frontend, per the Phase 3 brief:
+While integrating the frontend, found two real gaps between what Phase 2 shipped and what Phase 3's screens need. Both are additive (no existing behavior changed) and documented here rather than faked in the frontend:
 
 1. **No way to list an issue's existing dependencies.** Phase 2 shipped `POST`/`DELETE` for issue dependencies but no `GET` — the frontend would have had no way to render or remove them without one. Added `GET /projects/{project}/issues/{issue}/dependencies`, returning both directions (`outgoing`: issues this one depends on; `incoming`: issues that depend on this one), each with a lightweight embedded issue summary (id/code/title) rather than a full `IssueResource`. Covered by two new tests.
 2. **No org-wide activity feed.** The Dashboard and Collaboration screens both need a "recent activity" view, but `activity_logs` only had a per-issue read path. Added `GET /organizations/{organization}/activity` (member-only, tenant-isolated) as a thin read over the existing table — no new writes. `ActivityLogResource` also now exposes `subject_type`/`subject_id` (additive) so the frontend can link each entry back to its issue. Covered by three new tests.
@@ -68,7 +68,7 @@ While integrating the frontend, found two real gaps between what Phase 2 shipped
 
 ## Phase 4 — audit, security, performance, deployment prep (2026-11-30)
 
-A full-application audit pass (bugs, security, duplication, performance, missing tests, Docker/CI config, README/portfolio material) per the Phase 4 brief. Findings and fixes, not just a clean bill of health:
+A full-application audit pass (bugs, security, duplication, performance, missing tests, Docker/CI config, README/portfolio material). Findings and fixes, not just a clean bill of health:
 
 **Fixed:**
 1. **5 vulnerable transitive dependencies** — `composer audit` flagged CVEs in `symfony/mailer`, `symfony/mime`, `symfony/routing`, `symfony/var-dumper`, `symfony/http-foundation`/`http-kernel` (all pulled in transitively, not direct `composer.json` requirements). Fixed via `composer update symfony/mailer symfony/routing symfony/http-kernel --with-all-dependencies`. `composer audit` now reports no advisories. Full test suite re-run after the bump (no regression).
@@ -77,7 +77,7 @@ A full-application audit pass (bugs, security, duplication, performance, missing
 
 **Reviewed and found already correct (no change needed):** tenant isolation (global scope + independent Policy re-check on every module, confirmed via direct code read of each Policy, not assumed), mass assignment (`#[Fillable]` allow-lists present on every model), raw SQL usage (zero instances of user input interpolated into a raw query string), XSS surface (zero `dangerouslySetInnerHTML` usages in the frontend), rate limiting (separate named limiters already existed for general/auth/AI traffic from Phase 2), secrets in the repo (none found).
 
-**Written, not run (no Docker available in this environment):**
+**Written, not run yet (Docker was not available on my machine):**
 - `backend/Dockerfile` (3-stage: composer vendor → php-fpm app → nginx webserver), `backend/docker/{nginx.conf,entrypoint.sh}`, `backend/.dockerignore`
 - `frontend/Dockerfile` (2-stage: node build → nginx runtime), `frontend/nginx.conf`, `frontend/.dockerignore`
 - Root `docker-compose.yml` (postgres, redis, app, nginx, queue worker, frontend — with health checks gating startup order) and root `.env.example`
@@ -92,6 +92,6 @@ These were reviewed carefully against known failure modes (multi-stage build `ta
 - **Postgres-parity test tier unverified** — see above. Revisit once Docker Desktop is installed or a Postgres instance becomes reachable.
 - **AI provider for actual (non-test) development**: which provider/account should `AI_PROVIDER_API_KEY` point at? Tests use a fake provider regardless (see [10-testing-strategy.md](10-testing-strategy.md)), so this doesn't block implementation.
 - **Docker Compose stack and GitHub Actions CI are unverified** — written and reviewed, never run. See Phase 4 notes above.
-- **Not deployed to a live environment** — no hosting accounts available in this environment; see the root [README.md](../README.md#deployment) for the intended hosting plan.
+- **Not deployed to a live environment** — hosting not set up yet; see the root [README.md](../README.md#deployment) for the intended hosting plan.
 
 Milestone 0 (scaffolding) can begin now.

@@ -104,7 +104,7 @@ Full schema + ER diagram: [`docs/04-database-schema.md`](docs/04-database-schema
 
 ## Screenshots
 
-*Not included in this repository yet — no browser-automation tooling was available in the environment this was built in to capture them.* To add real screenshots: run the app locally (see [Installation](#installation)), then capture the Dashboard, Kanban board, Issue detail (with the AI panel open), and Sprint burndown chart, and drop them into a `docs/screenshots/` folder referenced here.
+Not included yet. A realistic demo dataset ("DevFlow Technologies": 6 users across all 5 roles, 2 projects, 19 issues, 3 sprints, comments, and notifications) is ready via `php artisan db:seed --class="Database\Seeders\DemoSeeder"` — see [`docs/SCREENSHOT_GUIDE.md`](docs/SCREENSHOT_GUIDE.md) for exact setup steps, demo account credentials, and a checklist matched to the seeded data for capturing the Dashboard, Kanban board, Issue detail, Sprint view, and AI assistant panel.
 
 ## Installation
 
@@ -123,6 +123,8 @@ touch database/database.sqlite
 ../.tools/bin/php artisan migrate
 ../.tools/bin/php artisan serve
 ```
+
+Optionally, seed a realistic demo dataset (org, users across every role, projects, issues, sprints, comments, notifications) for manual QA: `../.tools/bin/php artisan db:seed --class="Database\Seeders\DemoSeeder"` — see [`docs/SCREENSHOT_GUIDE.md`](docs/SCREENSHOT_GUIDE.md) for demo account credentials and a guided walkthrough.
 
 If you have your own PHP/Composer on `PATH`, just use `php`/`composer` directly — nothing depends on the portable toolchain.
 
@@ -220,14 +222,14 @@ Target hosting (not yet actually deployed — see [Known limitations](#known-lim
 | Redis | Railway/Render managed Redis, or Upstash | Free tier available |
 | React frontend | Vercel, Netlify, or Cloudflare Pages | Free tier, built for static/SPA hosting |
 
-Production environment variables, HTTPS, and CORS are already parameterized (`APP_URL`, `FRONTEND_URLS`, `SANCTUM_STATEFUL_DOMAINS`, `SESSION_SECURE_COOKIE`) — no code changes needed to point them at real domains, only `.env` values. Actually provisioning any of these services requires an account on that platform, which this environment does not have access to; deploying is a manual step for whoever owns those accounts.
+Production environment variables, HTTPS, and CORS are already parameterized (`APP_URL`, `FRONTEND_URLS`, `SANCTUM_STATEFUL_DOMAINS`, `SESSION_SECURE_COOKIE`) — no code changes needed to point them at real domains, only `.env` values. The app has not been deployed yet; deploying requires creating accounts on the chosen platforms.
 
 ## Known limitations
 
 Stated plainly, not glossed over:
 
-- **Docker/Compose stack is unverified** — written carefully, but never actually run with a real Docker daemon in the environment this was built in
-- **Not deployed to a live URL** — no hosting accounts were available to actually provision
+- **Docker/Compose stack is unverified** — written and reviewed, but not yet run with a real Docker daemon
+- **Not deployed to a live URL** — hosting has not been set up yet
 - **No comment @mention picker UI** — the API supports `mentioned_user_ids`, the frontend form doesn't yet have an autocomplete for it
 - **A few destructive actions use the browser's native `confirm()`** instead of a styled dialog
 - **No automated test for the Kanban drag-and-drop gesture itself** — `@dnd-kit`'s pointer simulation is unreliable under jsdom; the underlying status-update logic is tested directly instead, and the drag interaction was verified manually

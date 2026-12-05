@@ -25,6 +25,14 @@ If you have your own PHP 8.3+/Composer on PATH, just use `php`/`composer` direct
 
 Local dev and the test suite run on SQLite + the `database`/`sync` queue and cache drivers. Production (and any Docker-based environment) targets PostgreSQL + Redis exactly as specified in `docs/03-architecture.md` — switching is a `.env` change only.
 
+### Demo data (for manual QA / screenshots)
+
+```bash
+../.tools/bin/php artisan db:seed --class="Database\Seeders\DemoSeeder"
+```
+
+Seeds a realistic "DevFlow Technologies" organization (6 users across every role, 2 projects, 19 issues, sprints, comments, notifications) through the same Actions the real API uses — not raw fixtures. Idempotent, and refuses to run in production. See `../docs/SCREENSHOT_GUIDE.md` for demo account credentials and a full walkthrough.
+
 ## Tests
 
 ```bash

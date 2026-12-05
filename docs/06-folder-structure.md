@@ -39,9 +39,9 @@ backend/
       Analytics/                read-only query services, no Actions
       Ai/
         Contracts/              AiProvider interface
-        Providers/              OpenAiProvider, AnthropicProvider
+        Providers/              OpenAiProvider, NullAiProvider (used when AI is disabled)
         Services/               AiAssistantService (validation, fallback)
-        Jobs/                   GenerateSubtasksJob, SummarizeProjectJob
+        Jobs/                   (planned) async AI jobs — v1 runs AI requests synchronously
         Http/
       Settings/
     Support/                    shared traits (BelongsToOrganization), shared value objects

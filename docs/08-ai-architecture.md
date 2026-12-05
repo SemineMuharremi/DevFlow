@@ -9,14 +9,16 @@ AI is an assistive layer, not a data-of-record system. Every AI feature produces
 ```
 Ai\Contracts\AiProvider            // interface: generate(AiPrompt $prompt): AiProviderResponse
 Ai\Providers\OpenAiProvider        // implements AiProvider
-Ai\Providers\AnthropicProvider     // implements AiProvider
+Ai\Providers\NullAiProvider        // implements AiProvider, used when no provider is configured
 Ai\Services\AiAssistantService     // the only class the rest of the app talks to
 ```
 
-- `AiAssistantService` is bound to a concrete `AiProvider` via a Laravel service provider, selected by `config('ai.default_provider')` (env-driven). Swapping providers is a config change, not a code change — this is the entire point of the abstraction, and is what "never hardcode API keys" and "provider-independent" in the brief require concretely.
+- `AiAssistantService` is bound to a concrete `AiProvider` via a Laravel service provider, selected by `config('ai.default_provider')` (env-driven). Swapping providers is a config change, not a code change — this is the entire point of the abstraction, and is what "never hardcode API keys" and "provider-independent" in the requirements mean concretely.
 - Each AI *feature* (describe task, breakdown subtasks, summarize progress, risk flags, priority suggestion) is its own method on `AiAssistantService`, which: (1) builds a structured prompt from real DB context (never free-text injection of raw user content without escaping/boundary markers — prompt-injection hygiene), (2) calls the bound provider, (3) validates the response (§4), (4) logs to `ai_requests` (provider, latency, status), (5) returns a typed DTO — never a raw provider payload — to the controller.
 
 ## 3. Sync vs. async per feature
+
+> **Implementation note:** this table is the original plan. In v1 all AI features run synchronously; see [12-decisions-and-risks.md](12-decisions-and-risks.md) (Phase 2 completion notes) for why.
 
 | Feature | Mode | Why |
 |---|---|---|
@@ -46,5 +48,5 @@ AI responses are **never** trusted as-is:
 
 ## 6. Why this design and not simpler alternatives
 
-- A thinner design (call the provider directly from a controller) was rejected: it would make provider failure handling, output validation, and logging ad-hoc per endpoint instead of centralized, and would make swapping providers touch every call site — directly against the brief's "provider-independent service layer" requirement.
+- A thinner design (call the provider directly from a controller) was rejected: it would make provider failure handling, output validation, and logging ad-hoc per endpoint instead of centralized, and would make swapping providers touch every call site — directly against the "provider-independent service layer" requirement.
 - A heavier design (generic agent/tool-calling framework, vector DB for RAG over issues) was rejected for v1 as overengineering: none of the five required features need retrieval beyond "this issue/project's own rows passed directly into the prompt." Revisit only if a feature genuinely needs cross-project semantic search.

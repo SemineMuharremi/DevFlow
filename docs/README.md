@@ -19,6 +19,7 @@ This `/docs` directory is the single source of truth across all four build phase
 13. [13-openapi.yaml](13-openapi.yaml) — OpenAPI 3.0 spec generated from the real registered routes
 14. [14-portfolio-presentation.md](14-portfolio-presentation.md) — Repo description, CV/LinkedIn copy, demo script, interview talking points
 15. [15-final-report.md](15-final-report.md) — Phase 4 final report: verified results, security fixes, deployment status, limitations
+16. [SCREENSHOT_GUIDE.md](SCREENSHOT_GUIDE.md) — Demo data seeder usage, demo account credentials, and a screenshot-capture checklist
 
 ## Status
 
